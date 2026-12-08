@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths: ["**.go", "go.mod", "go.sum", ".github/workflows/build.yml"]
+    tags: ["v*"]          # v1.2.3 -> GitHub Release with all binaries
   workflow_dispatch:
 
 permissions:
@@ -40,7 +41,8 @@ jobs:
           GOARM: ${{ matrix.goarm }}
         run: |
           mkdir -p dist
-          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o "dist/${{ matrix.name }}" .
+          VER="${GITHUB_REF_NAME}"; [ "${GITHUB_REF_TYPE}" = tag ] || VER="dev-${GITHUB_SHA::7}"
+          go build -trimpath -ldflags "-s -w -X main.version=${VER}" -o "dist/${{ matrix.name }}" .
           file "dist/${{ matrix.name }}" || true
       - uses: actions/upload-artifact@v4
         with:
@@ -49,6 +51,7 @@ jobs:
 
   publish:
     needs: build
+    if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,3 +70,20 @@ jobs:
           git diff --cached --quiet || git commit -m "ci: rebuild releases [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum sheftprun-* > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "sheftprun $GITHUB_REF_NAME" --generate-notes

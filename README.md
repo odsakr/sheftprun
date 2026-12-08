@@ -32,6 +32,9 @@ Notes
 * Host keys are **not verified** (by design, for zero-touch use). Don't use over hostile networks.
 * Android has no `/etc/resolv.conf`; the built-in DNS fallback uses `SHEFTPRUN_DNS`,
   Termux's `$PREFIX/etc/resolv.conf`, then 8.8.8.8 / 1.1.1.1 / 9.9.9.9.
+* Files: SFTP is used when the server has it; otherwise (dropbear/busybox, restricted boxes)
+  sheftprun automatically falls back to plain shell commands (`cat`, `ls`, `mkdir`, `rm`).
+  Force it with `--no-sftp`. In fallback mode `ls -l` shows no sizes and mtimes are not preserved.
 * `--legacy` enables old algorithms (ssh-rsa, DH group1/14-sha1, CBC) for ancient routers.
 * File transfer needs the server's SFTP subsystem.
 

@@ -13,7 +13,7 @@ var version = "dev"
 type globals struct {
 	hosts, user, pass, proxy, proxyAuth string
 	port, timeout                       int
-	race, legacy, verbose               bool
+	race, legacy, verbose, noSFTP       bool
 	// per-command switches
 	rec, force, stdin, long bool
 }
@@ -43,6 +43,7 @@ func bind(fs *flag.FlagSet, g *globals) {
 	fs.IntVar(&g.timeout, "timeout", g.timeout, "")
 	fs.BoolVar(&g.race, "race", g.race, "")
 	fs.BoolVar(&g.legacy, "legacy", g.legacy, "")
+	fs.BoolVar(&g.noSFTP, "no-sftp", g.noSFTP, "")
 	fs.BoolVar(&g.verbose, "v", g.verbose, "")
 	fs.BoolVar(&g.verbose, "verbose", g.verbose, "")
 }
@@ -74,6 +75,8 @@ OPTIONS (may be placed before or after COMMAND)
       --proxy-auth U:P  login:password for --proxy (if not in the URL)
   -t, --timeout SEC   connect+handshake timeout per address (default 10)
       --race          try all addresses in parallel, first success wins
+      --no-sftp       never use SFTP, only shell commands (cat/ls/mkdir/rm...);
+                      this is also the automatic fallback if the server has no SFTP
       --legacy        also allow old algorithms (ssh-rsa, DH group1/14-sha1, CBC)
   -v, --verbose       log connection attempts and transferred files to stderr
 
@@ -123,6 +126,7 @@ func run() int {
 		port:      22,
 		timeout:   10,
 	}
+	g.noSFTP = os.Getenv("SHEFTPRUN_NOSFTP") != ""
 	if v := os.Getenv("SHEFTPRUN_PORT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			g.port = n
@@ -196,7 +200,7 @@ func run() int {
 	if cmd == "exec" {
 		return r.execStream(strings.Join(rest, " "), g.stdin)
 	}
-	if _, err := r.sftp(); err != nil {
+	if _, err := r.fsys(); err != nil {
 		fmt.Fprintf(os.Stderr, "sheftprun: %v\n", err)
 		return 255
 	}

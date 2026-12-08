@@ -21,7 +21,7 @@ import (
 type runner struct {
 	g      *globals
 	cl     *ssh.Client
-	sf     *sftp.Client
+	sf     rfs
 	home   string
 	failed int
 }
@@ -31,20 +31,29 @@ func (r *runner) errf(format string, a ...any) {
 	r.failed++
 }
 
-func (r *runner) sftp() (*sftp.Client, error) {
+// fsys opens the remote filesystem backend: SFTP if the server has it,
+// otherwise (or with --no-sftp) plain shell commands.
+func (r *runner) fsys() (rfs, error) {
 	if r.sf != nil {
 		return r.sf, nil
 	}
-	sf, err := sftp.NewClient(r.cl,
-		sftp.UseConcurrentWrites(true),
-		sftp.UseConcurrentReads(true),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("cannot start SFTP subsystem on the server: %v", err)
+	if !r.g.noSFTP {
+		c, err := sftp.NewClient(r.cl,
+			sftp.UseConcurrentWrites(true),
+			sftp.UseConcurrentReads(true),
+		)
+		if err == nil {
+			r.sf = sftpFS{c}
+		} else {
+			r.vlog("no SFTP subsystem (%v); using shell fallback", err)
+		}
 	}
-	r.sf = sf
-	r.home, _ = sf.Getwd()
-	return sf, nil
+	if r.sf == nil {
+		r.sf = &shellFS{r.cl}
+	}
+	r.home, _ = r.sf.Getwd()
+	r.vlog("file backend: %s", r.sf.Name())
+	return r.sf, nil
 }
 
 func (r *runner) close() {
@@ -265,12 +274,12 @@ func (r *runner) putPath(local, remote string) {
 		return
 	}
 	defer in.Close()
-	out, err := r.sf.OpenFile(remote, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	out, err := r.sf.Create(remote)
 	if err != nil {
 		r.errf("put: %s: %v", remote, err)
 		return
 	}
-	n, err := out.ReadFrom(in)
+	n, err := io.Copy(out, in)
 	cerr := out.Close()
 	if err == nil {
 		err = cerr
@@ -380,7 +389,7 @@ func (r *runner) getPath(remote, local string) {
 		r.errf("get: %v", err)
 		return
 	}
-	n, err := in.WriteTo(out)
+	n, err := io.Copy(out, in)
 	cerr := out.Close()
 	if err == nil {
 		err = cerr
@@ -392,7 +401,9 @@ func (r *runner) getPath(remote, local string) {
 	if runtime.GOOS != "windows" {
 		_ = os.Chmod(local, st.Mode().Perm())
 	}
-	_ = os.Chtimes(local, time.Now(), st.ModTime())
+	if !st.ModTime().IsZero() {
+		_ = os.Chtimes(local, time.Now(), st.ModTime())
+	}
 	r.vlog("get %s -> %s (%d bytes)", remote, local, n)
 }
 
@@ -624,5 +635,3 @@ func (r *runner) exists(args []string) {
 		}
 	}
 }
-
-var _ = io.EOF
