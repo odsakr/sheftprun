@@ -1,0 +1,69 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Android/Termux/adb-shell: static Linux binaries (no cgo, no libc).
+          - { name: sheftprun-android-arm64, goos: linux, goarch: arm64 }
+          - { name: sheftprun-android-arm,   goos: linux, goarch: arm, goarm: "7" }
+          # Phase 2 (uncomment when ready):
+          # - { name: sheftprun-linux-amd64, goos: linux,   goarch: amd64 }
+          # - { name: sheftprun-windows-amd64.exe, goos: windows, goarch: amd64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Resolve dependencies
+        run: go mod tidy
+      - name: Vet
+        run: go vet ./...
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o "dist/${{ matrix.name }}" .
+          file "dist/${{ matrix.name }}" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Commit binaries to releases/
+        run: |
+          mkdir -p releases
+          cp dist/* releases/
+          (cd releases && sha256sum sheftprun-* > SHA256SUMS)
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add releases
+          git diff --cached --quiet || git commit -m "ci: rebuild releases [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
