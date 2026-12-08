@@ -3,7 +3,7 @@ name: build
 on:
   push:
     branches: [main]
-    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/build.yml"]
+    paths: ["**.go", "go.mod", "go.sum", "tests/**", ".github/workflows/build.yml"]
     tags: ["v*"]          # v1.2.3 -> GitHub Release with all binaries
   workflow_dispatch:
 
@@ -17,21 +17,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Android/Termux/adb-shell: static Linux binaries (no cgo, no libc).
-          - { name: sheftprun-android-arm64, goos: linux, goarch: arm64 }
-          - { name: sheftprun-android-arm,   goos: linux, goarch: arm, goarm: "7" }
-          # Phase 2 (uncomment when ready):
-          # - { name: sheftprun-linux-amd64, goos: linux,   goarch: amd64 }
-          # - { name: sheftprun-windows-amd64.exe, goos: windows, goarch: amd64 }
+          # Android / Termux / adb shell: static Linux binaries (no cgo, no libc).
+          - { name: sheftprun-android-arm64, goos: linux, goarch: arm64, go: stable }
+          - { name: sheftprun-android-arm,   goos: linux, goarch: arm, goarm: "7", go: stable }
+          # Linux
+          - { name: sheftprun-linux-amd64,   goos: linux, goarch: amd64, go: stable }
+          - { name: sheftprun-linux-386,     goos: linux, goarch: "386", go: stable }
+          - { name: sheftprun-linux-arm64,   goos: linux, goarch: arm64, go: stable }
+          - { name: sheftprun-linux-arm,     goos: linux, goarch: arm, goarm: "7", go: stable }
+          - { name: sheftprun-linux-armv6,   goos: linux, goarch: arm, goarm: "6", go: stable }
+          # Routers (OpenWrt etc.), experimental: soft-float MIPS
+          - { name: sheftprun-linux-mips,    goos: linux, goarch: mips,   gomips: softfloat, go: stable }
+          - { name: sheftprun-linux-mipsle,  goos: linux, goarch: mipsle, gomips: softfloat, go: stable }
+          # Windows: Go 1.20.x is the LAST Go that runs on Windows 7 / 8 / Server 2008 R2 / 2012.
+          - { name: sheftprun-windows-amd64.exe, goos: windows, goarch: amd64, go: "1.20.14" }
+          - { name: sheftprun-windows-386.exe,   goos: windows, goarch: "386",  go: "1.20.14" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version: ${{ matrix.go }}
           cache: false
       - name: Resolve dependencies
         run: go mod tidy
       - name: Vet
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: go vet ./...
       - name: Build
         env:
@@ -39,6 +52,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           GOARM: ${{ matrix.goarm }}
+          GOMIPS: ${{ matrix.gomips }}
         run: |
           mkdir -p dist
           VER="${GITHUB_REF_NAME}"; [ "${GITHUB_REF_TYPE}" = tag ] || VER="dev-${GITHUB_SHA::7}"
@@ -49,30 +63,78 @@ jobs:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.name }}
 
-  publish:
-    needs: build
-    if: github.ref_type == 'branch'
+  test-linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - run: go mod tidy
+      - run: CGO_ENABLED=0 go build -trimpath -o sheftprun .
+      - name: Integration tests (real sshd with/without SFTP, SOCKS5, failover, --install)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server
+          bash tests/integration.sh ./sheftprun
+
+  test-windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Commit binaries to releases/
+      - name: Smoke test (start, help, --install -> PATH, --uninstall)
+        shell: pwsh
         run: |
+          foreach ($arch in "amd64", "386") {
+            $exe = Join-Path $PWD "dist\sheftprun-windows-$arch.exe"
+            Write-Host "=== $arch"
+            & $exe version; if ($LASTEXITCODE -ne 0) { throw "version failed" }
+            & $exe help 2>&1 | Select-Object -First 3
+            & $exe --install; if ($LASTEXITCODE -ne 0) { throw "--install failed" }
+            $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
+            $user = [Environment]::GetEnvironmentVariable("Path", "User")
+            if (($machine -notlike "*\sheftprun*") -and ($user -notlike "*\sheftprun*")) { throw "PATH was not updated" }
+            $installed = Get-ChildItem -Path "$env:ProgramFiles\sheftprun\sheftprun.exe", "$env:LOCALAPPDATA\sheftprun\sheftprun.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $installed) { throw "installed binary not found" }
+            & $installed.FullName version; if ($LASTEXITCODE -ne 0) { throw "installed binary does not run" }
+            # connection error path must exit with 255 and a readable message
+            & $exe -H 127.0.0.1:1 -u x -p y -t 2 exec true 2>&1 | Out-String | Write-Host
+            if ($LASTEXITCODE -ne 255) { throw "expected exit code 255, got $LASTEXITCODE" }
+            & $exe --uninstall; if ($LASTEXITCODE -ne 0) { throw "--uninstall failed" }
+            $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
+            if ($machine -like "*\sheftprun*") { throw "PATH entry was not removed" }
+          }
+
+  publish:
+    needs: [build, test-linux, test-windows]
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.20.14", cache: false }
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Commit binaries to releases/ and pin go.sum
+        run: |
+          go mod tidy
           mkdir -p releases
           cp dist/* releases/
           (cd releases && sha256sum sheftprun-* > SHA256SUMS)
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add releases
-          git diff --cached --quiet || git commit -m "ci: rebuild releases [skip ci]"
+          git add releases go.mod go.sum
+          git diff --cached --quiet || git commit -m "ci: rebuild releases, pin go.sum [skip ci]"
           git pull --rebase origin main
           git push origin HEAD:main
 
   release:
-    needs: build
+    needs: [build, test-linux, test-windows]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:

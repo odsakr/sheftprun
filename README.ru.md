@@ -2,7 +2,7 @@
 
 **Один статический автономный бинарник для выполнения команд по SSH и работы с файлами — из скриптов, cron и самых простых систем. Вход по паролю, ноль вопросов, ноль предварительной настройки.**
 
-[English version](README.md) · [Релизы](https://github.com/odsakr/sheftprun/releases) · текущая версия: **0.1**
+[English version](README.md) · [Релизы](https://github.com/odsakr/sheftprun/releases) · текущая версия: **0.2**
 
 ```sh
 sheftprun -H 192.0.2.10:2222 -u admin -p 'S3cret!pw' exec 'df -h /'
@@ -12,8 +12,8 @@ sheftprun -H 192.0.2.10:2222 -u admin -p 'S3cret!pw' exec 'df -h /'
 перезаписать?». Вы пишете одну команду, утилита подключается, делает работу, выводит результат в
 ваш локальный shell / скрипт / файл и завершается с осмысленным кодом возврата.
 
-Сначала сделана под Android (arm64 и 32-битный arm; работает в Termux и в обычном `adb shell`),
-далее linux и windows с тем же синтаксисом.
+Работает на **Android** (arm64 / arm; Termux и обычный `adb shell`), **Linux** (amd64, 386, arm64, arm, armv6,
+mips/mipsle) и **Windows** (7 SP1 и новее, 64 и 32 бита) с одинаковым синтаксисом.
 
 ---
 
@@ -35,6 +35,7 @@ sheftprun -H 192.0.2.10:2222 -u admin -p 'S3cret!pw' exec 'df -h /'
 * **SOCKS5** с необязательной авторизацией: один прокси на все адреса или персональный на каждый.
 * **Работает без SFTP**: если на сервере нет SFTP-подсистемы (dropbear, busybox, урезанные системы),
   утилита сама переключается на обычные shell-команды (`cat`, `ls`, `mkdir`, `rm`).
+* **Самоустановка**: `sheftprun --install` помещает бинарник в системный `PATH` (Windows, Linux, Termux, Android).
 * **Маленькая и статическая**: ~4 МБ, без libc, без зависимостей. Встроенный DNS-фолбэк для систем без
   `/etc/resolv.conf` (Android).
 * **Старые устройства**: `--legacy` включает `ssh-rsa`, DH group1/14-sha1 и CBC-шифры для древних
@@ -44,17 +45,51 @@ sheftprun -H 192.0.2.10:2222 -u admin -p 'S3cret!pw' exec 'df -h /'
 
 ## Установка
 
-Скачайте бинарник из [последнего релиза](https://github.com/odsakr/sheftprun/releases/latest)
+Скачайте бинарник для своей платформы из [последнего релиза](https://github.com/odsakr/sheftprun/releases/latest)
 (в каждом релизе есть `SHA256SUMS`):
 
-| файл | для чего |
+| файл | платформа |
 |---|---|
+| `sheftprun-windows-amd64.exe` | Windows 7 SP1 / Server 2008 R2 и новее, 64 бита |
+| `sheftprun-windows-386.exe` | Windows 7 SP1 и новее, 32 бита (работает и на 64-битной) |
+| `sheftprun-linux-amd64` / `-386` | Linux x86-64 / 32-битный x86 |
+| `sheftprun-linux-arm64` | Linux ARM 64 бита (Raspberry Pi 3/4/5 с 64-битной ОС, серверы) |
+| `sheftprun-linux-arm` | Linux ARMv7 32 бита (Raspberry Pi 2/3/4 с 32-битной ОС) |
+| `sheftprun-linux-armv6` | Linux ARMv6 (Raspberry Pi 1 / Zero) |
+| `sheftprun-linux-mips` / `-mipsle` | MIPS soft-float, big/little endian (роутеры, OpenWrt) — **экспериментально** |
 | `sheftprun-android-arm64` | 64-битный Android (`uname -m` → `aarch64`) |
 | `sheftprun-android-arm` | 32-битный Android (`uname -m` → `armv7l` / `armv8l`) |
 
+Все сборки для Linux/Android полностью статические (без libc), поэтому работают и на musl, uClibc и busybox.
 Свежая сборка ветки `main` также лежит в [`releases/`](releases/).
 
-**Android через adb** (root не нужен):
+### Установка в PATH: `--install`
+
+Запустите скачанный файл один раз с `--install`: он скопирует себя куда нужно и станет доступен везде как
+обычный `sheftprun`:
+
+```sh
+sheftprun-linux-amd64 --install            # Linux
+```
+```bat
+sheftprun-windows-amd64.exe --install      & rem Windows
+```
+
+| система | куда копируется | PATH |
+|---|---|---|
+| Windows, окно от имени администратора | `C:\Program Files\sheftprun\sheftprun.exe` | в **системный** PATH (для всех пользователей) |
+| Windows, обычное окно | `%LOCALAPPDATA%\sheftprun\sheftprun.exe` | в **пользовательский** PATH |
+| Linux от root (`sudo ... --install`) | `/usr/local/bin/sheftprun` | уже в PATH |
+| Linux, обычный пользователь | `~/.local/bin/sheftprun` | при необходимости выведет строку `export PATH=...` |
+| Termux | `$PREFIX/bin/sheftprun` | уже в PATH |
+| Android с root | `/system/xbin` или `/system/bin` (если доступны на запись) | уже в PATH |
+| Android `adb shell` без root | `/data/local/tmp/sheftprun` | выведет строку `export PATH=...` |
+
+В Windows после установки откройте **новое** окно терминала (изменение PATH рассылается системе, но уже
+открытые консоли сохраняют старое окружение). `--install-dir DIR` выбирает другую папку, `--uninstall`
+удаляет файл и запись в PATH. Повторный `--install` обновляет установленную копию.
+
+**Ручная установка на Android через adb** (root не нужен):
 
 ```sh
 adb push sheftprun-android-arm64 /data/local/tmp/sheftprun
@@ -62,15 +97,28 @@ adb shell chmod 755 /data/local/tmp/sheftprun
 adb shell /data/local/tmp/sheftprun version
 ```
 
-**Termux:**
+> На большинстве Android `/sdcard` смонтирован с `noexec` — запускайте из `/data/local/tmp` (adb) или
+> `$PREFIX/bin` (Termux).
 
-```sh
-cp sheftprun-android-arm64 $PREFIX/bin/sheftprun && chmod 755 $PREFIX/bin/sheftprun
-sheftprun version
-```
+---
 
-> На большинстве Android `/sdcard` смонтирован с `noexec` — копируйте бинарник в `/data/local/tmp`
-> (adb) или в `$PREFIX/bin` (Termux) перед запуском.
+## Особенности Windows
+
+* **Поддерживаемые системы:** Windows 7 SP1 / Server 2008 R2 и новее (до Windows 11 / Server 2025), 32 и 64
+  бита. Windows-сборки делаются на Go 1.20 — последнем релизе Go, который работает на Windows 7/8.
+  **Windows Vista / Server 2008:** проект Go прекратил их поддержку после Go 1.10.8, поэтому запуск на них
+  не гарантируется и на Vista сборки **не проверялись**.
+* **Кавычки:** в `cmd.exe` — двойные (`-p "My pass&1"`); в bat-файлах знак процента удваивайте (`%%`).
+  В PowerShell — одинарные (`-p 'My pass&1'`).
+* **Маски:** `cmd.exe` не раскрывает `*.log`; локальные маски раскрывает сам sheftprun, так что
+  `sheftprun ... put dist\*.js /var/www/` работает. В локальных путях можно `\` или `/`, в удалённых всегда `/`.
+* **Кодировка консоли:** UTF-8 вывод сервера автоматически конвертируется, если идёт в окно консоли
+  (кириллица и т. п. отображается правильно). При перенаправлении в файл или пайп байты передаются без
+  изменений (бинарно-безопасно).
+* **Права:** в Windows нет бита исполнения — файлы, загруженные из Windows, получают режим по умолчанию
+  на сервере; при необходимости выполните `chmod 755 ...` после загрузки. Время изменения при SFTP сохраняется.
+* **Неподписанный файл:** SmartScreen / антивирус могут предупреждать о неподписанном exe из Интернета.
+  Сверяйте файл с `SHA256SUMS` (`certutil -hashfile файл SHA256`).
 
 ---
 
@@ -112,6 +160,9 @@ sheftprun -H h -u u -p p exec ls -la /tmp      # на сервере выпол�
 | `--race` | подключаться ко всем адресам одновременно, брать первый успешный | выкл. (по очереди) |
 | `--no-sftp` | не использовать SFTP, только shell-команды | выкл. (SFTP, если есть) |
 | `--legacy` | дополнительно разрешить старые алгоритмы | выкл. |
+| `--install` | скопировать бинарник в системный PATH и выйти (см. [Установка](#установка)) | — |
+| `--uninstall` | убрать то, что поставил `--install` | — |
+| `--install-dir DIR` | папка для `--install` / `--uninstall` | зависит от системы |
 | `-v`, `--verbose` | писать в **stderr** попытки подключения, режим работы с файлами и переданные файлы | выкл. |
 
 Аутентификация: пробуются `password` и `keyboard-interactive` (отвечает тем же паролем) — этого хватает
@@ -388,6 +439,20 @@ adb push sheftprun-android-arm64 /data/local/tmp/sheftprun && adb shell chmod 75
 adb shell '/data/local/tmp/sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" exec uptime'
 ```
 
+### 14. Windows: `cmd.exe` и PowerShell
+
+```bat
+rem cmd.exe: двойные кавычки; маски раскрывает сам sheftprun
+sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" put -f dist\*.js /var/www/site/assets/
+sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" get /var/log/app.log C:\logs\
+sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" exec "uptime" > C:\logs\uptime.txt
+```
+```powershell
+# PowerShell: одинарные кавычки, код возврата в $LASTEXITCODE
+sheftprun -H 192.0.2.10:2222 -u admin -p 'Tr0ub4dor&3' exec 'systemctl is-active nginx'
+if ($LASTEXITCODE -ne 0) { Write-Host "nginx не работает" }
+```
+
 ---
 
 ## Безопасность
@@ -413,20 +478,21 @@ adb shell '/data/local/tmp/sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3
 ## Сборка, версии, релизы
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o sheftprun .
-# 32-битный ARM:   GOARCH=arm GOARM=7
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=0.2.0" -o sheftprun .
+# 32-битный ARM: GOARCH=arm GOARM=7      Windows: GOOS=windows GOARCH=amd64 (Go 1.20.x для поддержки Windows 7)
 ```
 
-Go 1.22+. Зависимости: `golang.org/x/crypto/ssh`, `github.com/pkg/sftp`, `golang.org/x/net/proxy`.
+Go 1.20+ (Windows-сборки: именно Go 1.20.x). Зависимости: `golang.org/x/crypto/ssh`, `github.com/pkg/sftp`, `golang.org/x/net/proxy`.
 
 **Версионность** — [SemVer](https://semver.org): `vMAJOR.MINOR.PATCH`. Серия 0.x — до 1.0: параметры
 могут меняться между минорными версиями, все изменения перечислены в заметках релиза.
 
 **Автоматизация (GitHub Actions):**
 
-* пуш в `main` → сборка всех целей, свежие бинарники коммитятся в [`releases/`](releases/)
+* каждый пуш: сборка всех целей, интеграционные тесты на настоящем `sshd` (с SFTP и без, SOCKS5, failover,
+  `--install`) и смоук-тест на реальном Windows-раннере (запуск, `--install`, PATH, `--uninstall`);
+* пуш в `main` → свежие бинарники коммитятся в [`releases/`](releases/)
   (версия `dev-<коммит>`) вместе с `SHA256SUMS`;
 * пуш тега `vX.Y.Z` → сборка с вшитой версией (`sheftprun version`) и публикация GitHub Release со всеми
   бинарниками и `SHA256SUMS`.
 
-Планы: сборки для linux (amd64, arm64, arm) и windows (amd64, 386) с тем же синтаксисом.

@@ -2,7 +2,7 @@
 
 **One static, self-contained binary to run remote SSH commands and move files over SSH — from scripts, cron and very minimal systems. Password auth, zero prompts, zero setup.**
 
-[Русская версия](README.ru.md) · [Releases](https://github.com/odsakr/sheftprun/releases) · current version: **0.1**
+[Русская версия](README.ru.md) · [Releases](https://github.com/odsakr/sheftprun/releases) · current version: **0.2**
 
 ```sh
 sheftprun -H 192.0.2.10:2222 -u admin -p 'S3cret!pw' exec 'df -h /'
@@ -12,14 +12,14 @@ No `known_hosts`, no key files, no "are you sure you want to continue connecting
 "file exists, overwrite?". You type one command; it connects, does the job, prints the result into
 your local shell / script / file and exits with a meaningful exit code.
 
-Built for Android first (arm64 and 32-bit arm; works in Termux and plain `adb shell`), then linux and
-windows with identical syntax.
+Runs on **Android** (arm64 / arm; Termux and plain `adb shell`), **Linux** (amd64, 386, arm64, arm, armv6,
+mips/mipsle) and **Windows** (7 SP1 and newer, 64- and 32-bit) with identical syntax.
 
 ---
 
 ## Contents
 
-1. [Features](#features) · 2. [Install](#install) · 3. [Synopsis](#synopsis) · 4. [Connection options](#connection-options)
+1. [Features](#features) · 2. [Install](#install) · 2a. [Windows notes](#windows-notes) · 3. [Synopsis](#synopsis) · 4. [Connection options](#connection-options)
 5. [Addresses, ports, failover](#addresses-ports-failover) · 6. [SOCKS5 proxy](#socks5-proxy) · 7. [Commands](#commands)
 8. [Overwrite, recursion, masks](#overwrite-recursion-and-masks) · 9. [Environment](#environment-variables) · 10. [Exit codes](#exit-codes)
 11. [Practical examples](#practical-examples) · 12. [Security](#security-notes) · 13. [Limitations](#limitations) · 14. [Build and releases](#building-versions-releases)
@@ -43,6 +43,7 @@ windows with identical syntax.
 * **SOCKS5** with optional username/password: one proxy for all addresses or a personal one per address.
 * **Works without SFTP**: if the server has no SFTP subsystem (dropbear, busybox, restricted boxes)
   sheftprun automatically falls back to plain shell commands (`cat`, `ls`, `mkdir`, `rm`).
+* **Self-install**: `sheftprun --install` puts the binary into the system `PATH` (Windows, Linux, Termux, Android).
 * **Tiny and static**: ~4 MB, no libc, no runtime, no dependencies. Built-in DNS fallback for systems
   without `/etc/resolv.conf` (Android).
 * **Old devices**: `--legacy` re-enables `ssh-rsa`, DH group1/14-sha1 and CBC ciphers for ancient
@@ -55,14 +56,48 @@ windows with identical syntax.
 Download the binary for your platform from the [latest release](https://github.com/odsakr/sheftprun/releases/latest)
 (every release also contains `SHA256SUMS`):
 
-| file | for |
+| file | platform |
 |---|---|
+| `sheftprun-windows-amd64.exe` | Windows 7 SP1 / Server 2008 R2 and newer, 64-bit |
+| `sheftprun-windows-386.exe` | Windows 7 SP1 and newer, 32-bit (also runs on 64-bit Windows) |
+| `sheftprun-linux-amd64` / `-386` | Linux x86-64 / 32-bit x86 |
+| `sheftprun-linux-arm64` | Linux ARM 64-bit (Raspberry Pi 3/4/5 with 64-bit OS, servers) |
+| `sheftprun-linux-arm` | Linux ARMv7 32-bit (Raspberry Pi 2/3/4 with 32-bit OS) |
+| `sheftprun-linux-armv6` | Linux ARMv6 (Raspberry Pi 1 / Zero) |
+| `sheftprun-linux-mips` / `-mipsle` | MIPS soft-float, big/little endian (routers, OpenWrt) — **experimental** |
 | `sheftprun-android-arm64` | 64-bit Android (`uname -m` → `aarch64`) |
 | `sheftprun-android-arm` | 32-bit Android (`uname -m` → `armv7l` / `armv8l`) |
 
+All Linux/Android builds are fully static (no libc), so they also run on musl, uClibc and busybox systems.
 The newest build of the `main` branch is also committed to [`releases/`](releases/).
 
-**Android via adb** (no root needed):
+### Install into PATH: `--install`
+
+Run the downloaded binary once with `--install`; it copies itself to the right place and makes it
+available as plain `sheftprun` everywhere:
+
+```sh
+sheftprun-linux-amd64 --install            # Linux
+```
+```bat
+sheftprun-windows-amd64.exe --install      & rem Windows
+```
+
+| system | destination | PATH |
+|---|---|---|
+| Windows, elevated (Administrator) prompt | `C:\Program Files\sheftprun\sheftprun.exe` | added to the **system** PATH (all users) |
+| Windows, normal prompt | `%LOCALAPPDATA%\sheftprun\sheftprun.exe` | added to the **user** PATH |
+| Linux as root (`sudo ... --install`) | `/usr/local/bin/sheftprun` | already in PATH |
+| Linux as a normal user | `~/.local/bin/sheftprun` | prints the `export PATH=...` line if needed |
+| Termux | `$PREFIX/bin/sheftprun` | already in PATH |
+| Android with root | `/system/xbin` or `/system/bin` (if writable) | already in PATH |
+| Android `adb shell` without root | `/data/local/tmp/sheftprun` | prints the `export PATH=...` line |
+
+Open a **new** terminal window afterwards on Windows (the PATH change is broadcast to the system but
+already-running consoles keep their old environment). `--install-dir DIR` chooses another directory,
+`--uninstall` removes the file and the PATH entry. Running `--install` again updates the installed copy.
+
+**Manual install on Android via adb** (no root needed):
 
 ```sh
 adb push sheftprun-android-arm64 /data/local/tmp/sheftprun
@@ -70,15 +105,28 @@ adb shell chmod 755 /data/local/tmp/sheftprun
 adb shell /data/local/tmp/sheftprun version
 ```
 
-**Termux:**
+> `/sdcard` is mounted `noexec` on most Androids — run the binary from `/data/local/tmp` (adb) or
+> Termux's `$PREFIX/bin`.
 
-```sh
-cp sheftprun-android-arm64 $PREFIX/bin/sheftprun && chmod 755 $PREFIX/bin/sheftprun
-sheftprun version
-```
+---
 
-> `/sdcard` is mounted `noexec` on most Androids — copy the binary to `/data/local/tmp` (adb) or
-> Termux's `$PREFIX/bin` before running it.
+## Windows notes
+
+* **Supported systems:** Windows 7 SP1 / Server 2008 R2 and newer (up to Windows 11 / Server 2025), 32- and
+  64-bit. The Windows builds are made with Go 1.20, the last Go release that runs on Windows 7/8.
+  **Windows Vista / Server 2008:** the Go project ended support for them after Go 1.10.8, so these builds
+  are not guaranteed to start there and have **not been tested** on Vista.
+* **Quoting:** in `cmd.exe` use double quotes (`-p "My pass&1"`); in batch files double the percent sign
+  (`%%`). In PowerShell use single quotes (`-p 'My pass&1'`).
+* **Masks:** `cmd.exe` does not expand `*.log`; sheftprun expands local masks itself, so
+  `sheftprun ... put dist\*.js /var/www/` works. Local paths may use `\` or `/`; remote paths always use `/`.
+* **Console encoding:** UTF-8 output of the server is converted automatically when it goes to a console window
+  (Cyrillic etc. display correctly). When output is redirected to a file or a pipe, the bytes are passed
+  through unchanged (binary-safe).
+* **Permissions:** Windows has no executable bit — files uploaded from Windows get the server's default
+  mode; use `chmod 755 ...` after the upload where needed. Modification times are preserved on SFTP.
+* **Unsigned binary:** SmartScreen / antivirus software may warn about an unsigned executable
+  downloaded from the Internet. Check the file against `SHA256SUMS` (`certutil -hashfile file SHA256`).
 
 ---
 
@@ -120,6 +168,9 @@ or `*` — otherwise **your local shell** interprets them first.
 | `--race` | dial all addresses at once, use the first that works | off (sequential) |
 | `--no-sftp` | never use SFTP, only shell commands | off (SFTP when available) |
 | `--legacy` | additionally allow old algorithms (below) | off |
+| `--install` | copy this binary into the system PATH and exit (see [Install](#install)) | — |
+| `--uninstall` | remove what `--install` installed | — |
+| `--install-dir DIR` | directory for `--install` / `--uninstall` | per system |
 | `-v`, `--verbose` | log connection attempts, backend and transferred files to **stderr** | off |
 
 Authentication: `password` and `keyboard-interactive` (answered with the same password) are both tried,
@@ -396,6 +447,20 @@ adb push sheftprun-android-arm64 /data/local/tmp/sheftprun && adb shell chmod 75
 adb shell '/data/local/tmp/sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" exec uptime'
 ```
 
+### 14. Windows: `cmd.exe` and PowerShell
+
+```bat
+rem cmd.exe: double quotes; masks are expanded by sheftprun itself
+sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" put -f dist\*.js /var/www/site/assets/
+sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" get /var/log/app.log C:\logs\
+sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3" exec "uptime" > C:\logs\uptime.txt
+```
+```powershell
+# PowerShell: single quotes, exit code in $LASTEXITCODE
+sheftprun -H 192.0.2.10:2222 -u admin -p 'Tr0ub4dor&3' exec 'systemctl is-active nginx'
+if ($LASTEXITCODE -ne 0) { Write-Host "nginx is down" }
+```
+
 ---
 
 ## Security notes
@@ -422,20 +487,21 @@ adb shell '/data/local/tmp/sheftprun -H 192.0.2.10:2222 -u admin -p "Tr0ub4dor&3
 ## Building, versions, releases
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o sheftprun .
-# 32-bit ARM:   GOARCH=arm GOARM=7
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=0.2.0" -o sheftprun .
+# 32-bit ARM: GOARCH=arm GOARM=7      Windows: GOOS=windows GOARCH=amd64 (use Go 1.20.x to keep Windows 7 support)
 ```
 
-Go 1.22+. Dependencies: `golang.org/x/crypto/ssh`, `github.com/pkg/sftp`, `golang.org/x/net/proxy`.
+Go 1.20+ (Windows builds: exactly Go 1.20.x). Dependencies: `golang.org/x/crypto/ssh`, `github.com/pkg/sftp`, `golang.org/x/net/proxy`.
 
 **Versioning** follows [SemVer](https://semver.org): `vMAJOR.MINOR.PATCH`. The 0.x series is pre-1.0 —
 options may still change between minor versions; every change is listed in the release notes.
 
 **Automation (GitHub Actions):**
 
-* push to `main` → builds all targets and commits the fresh binaries to [`releases/`](releases/)
+* every push builds all targets, runs integration tests against a real `sshd` (with and without SFTP, SOCKS5,
+  failover, `--install`) and a smoke test on a real Windows runner (start, `--install`, PATH, `--uninstall`);
+* push to `main` → commits the fresh binaries to [`releases/`](releases/)
   (version string `dev-<commit>`), with `SHA256SUMS`;
 * push of a tag `vX.Y.Z` → builds with that version embedded (`sheftprun version`) and publishes a
   GitHub Release with every binary and `SHA256SUMS` attached.
 
-Roadmap: linux (amd64, arm64, arm) and windows (amd64, 386) builds with the same syntax.

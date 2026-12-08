@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,9 @@ type globals struct {
 	race, legacy, verbose, noSFTP       bool
 	// per-command switches
 	rec, force, stdin, long bool
+	// self-install
+	install, uninstall bool
+	installDir         string
 }
 
 func envOr(name, def string) string {
@@ -45,6 +49,9 @@ func bind(fs *flag.FlagSet, g *globals) {
 	fs.BoolVar(&g.race, "race", g.race, "")
 	fs.BoolVar(&g.legacy, "legacy", g.legacy, "")
 	fs.BoolVar(&g.noSFTP, "no-sftp", g.noSFTP, "")
+	fs.BoolVar(&g.install, "install", g.install, "")
+	fs.BoolVar(&g.uninstall, "uninstall", g.uninstall, "")
+	fs.StringVar(&g.installDir, "install-dir", g.installDir, "")
 	fs.BoolVar(&g.verbose, "v", g.verbose, "")
 	fs.BoolVar(&g.verbose, "verbose", g.verbose, "")
 }
@@ -79,6 +86,12 @@ OPTIONS (may be placed before or after COMMAND)
       --no-sftp       never use SFTP, only shell commands (cat/ls/mkdir/rm...);
                       this is also the automatic fallback if the server has no SFTP
       --legacy        also allow old algorithms (ssh-rsa, DH group1/14-sha1, CBC)
+      --install       copy this binary into the system PATH and exit
+                      (Windows: Program Files\sheftprun + system PATH, or per-user
+                      if not elevated; Linux: /usr/local/bin as root, else
+                      ~/.local/bin; Termux: $PREFIX/bin; Android: /data/local/tmp)
+      --uninstall     remove what --install did
+      --install-dir D use directory D for --install / --uninstall
   -v, --verbose       log connection attempts and transferred files to stderr
 
   Defaults can come from env: SHEFTPRUN_HOST, SHEFTPRUN_USER, SHEFTPRUN_PASS,
@@ -115,7 +128,12 @@ EXAMPLES
 
 func usage() { fmt.Fprintf(os.Stderr, usageText, version) }
 
-func main() { os.Exit(run()) }
+func main() {
+	flush := setupConsole()
+	code := run()
+	flush()
+	os.Exit(code)
+}
 
 func run() int {
 	g := &globals{
@@ -143,6 +161,12 @@ func run() int {
 		}
 		return 2
 	}
+	if g.install || g.uninstall {
+		if g.uninstall {
+			return doUninstall(g.installDir)
+		}
+		return doInstall(g.installDir)
+	}
 	args := fs.Args()
 	if len(args) == 0 {
 		usage()
@@ -151,7 +175,7 @@ func run() int {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "version", "-version", "--version":
-		fmt.Println("sheftprun", version)
+		fmt.Printf("sheftprun %s (%s/%s, %s)\n", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return 0
 	case "help":
 		usage()

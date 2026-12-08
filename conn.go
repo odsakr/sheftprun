@@ -181,17 +181,23 @@ func dialSSH(parent context.Context, t target, cfg *ssh.ClientConfig, timeout ti
 		return nil, err
 	}
 	// Abort the handshake on timeout / when another address already won.
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	// (Go 1.20 compatible: no context.AfterFunc.)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			conn.Close()
+		case <-done:
+		}
+	}()
 	c, chans, reqs, err := ssh.NewClientConn(conn, t.addr, cfg)
-	if !stop() { // ctx fired first
+	close(done)
+	if ctx.Err() != nil { // timeout or cancelled by a faster address
 		conn.Close()
 		if err == nil {
 			c.Close()
 		}
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
-		return nil, fmt.Errorf("handshake aborted: %v", err)
+		return nil, fmt.Errorf("handshake aborted: %v", ctx.Err())
 	}
 	if err != nil {
 		conn.Close()
