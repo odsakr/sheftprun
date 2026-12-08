@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -186,7 +187,8 @@ func run() int {
 	// credentials for the global proxy given separately
 	if g.proxy != "" && g.proxyAuth != "" && !strings.Contains(g.proxy, "@") {
 		p := strings.TrimPrefix(strings.TrimPrefix(g.proxy, "socks5h://"), "socks5://")
-		g.proxy = "socks5://" + g.proxyAuth + "@" + p
+		pu, pp, _ := strings.Cut(g.proxyAuth, ":")
+		g.proxy = "socks5://" + url.UserPassword(pu, pp).String() + "@" + p
 	}
 
 	cl, err := connect(g)
